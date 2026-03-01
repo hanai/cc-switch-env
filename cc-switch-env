@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+/**
+ * cc-switch-env - Switch Claude Code env configuration by profile.
+ *
+ * Usage:
+ *   cc-switch-env             Restore default env (from backup)
+ *   cc-switch-env <profile>   Switch to profile env merged with default env
+ */
+
+const fs = require("fs");
+const path = require("path");
+
+const CLAUDE_DIR = path.join(process.env.HOME, ".claude");
+const SETTINGS_FILE = path.join(CLAUDE_DIR, "settings.json");
+const SETTINGS_BAK = path.join(CLAUDE_DIR, "settings.json.bak");
+
+function loadJson(filePath) {
+  return JSON.parse(fs.readFileSync(filePath, "utf8"));
+}
+
+function saveJson(filePath, data) {
+  fs.writeFileSync(filePath, JSON.stringify(data, null, 2) + "\n", "utf8");
+}
+
+function restoreDefault() {
+  if (!fs.existsSync(SETTINGS_BAK)) {
+    console.error(
+      "Error: Default config not found. No backup file at ~/.claude/settings.json.bak.\n" +
+        "The env is already at its default state."
+    );
+    process.exit(1);
+  }
+
+  const bak = loadJson(SETTINGS_BAK);
+  const settings = loadJson(SETTINGS_FILE);
+
+  settings.env = bak.env ?? {};
+  saveJson(SETTINGS_FILE, settings);
+
+  fs.unlinkSync(SETTINGS_BAK);
+  console.log("Restored default env configuration.");
+}
+
+function switchProfile(profile) {
+  const profileFile = path.join(CLAUDE_DIR, `settings.${profile}.json`);
+
+  if (!fs.existsSync(profileFile)) {
+    console.error(
+      `Error: Profile '${profile}' not found. No file at ~/.claude/settings.${profile}.json`
+    );
+    process.exit(1);
+  }
+
+  // Create backup only if .bak does not exist yet.
+  // .bak always represents the original default, so we never overwrite it.
+  if (!fs.existsSync(SETTINGS_BAK)) {
+    fs.copyFileSync(SETTINGS_FILE, SETTINGS_BAK);
+    console.log("Backed up settings.json → settings.json.bak");
+  }
+
+  const profileData = loadJson(profileFile);
+  const bakData = loadJson(SETTINGS_BAK);
+  const settings = loadJson(SETTINGS_FILE);
+
+  // Merge: start with default env, then overlay profile env (profile wins on conflict)
+  const defaultEnv = bakData.env ?? {};
+  const profileEnv = profileData.env ?? {};
+  settings.env = { ...defaultEnv, ...profileEnv };
+
+  saveJson(SETTINGS_FILE, settings);
+  console.log(`Switched to profile '${profile}'.`);
+}
+
+const args = process.argv.slice(2);
+
+if (args.length === 0) {
+  restoreDefault();
+} else if (args.length === 1) {
+  switchProfile(args[0]);
+} else {
+  console.error("Usage: cc-switch-env [profile]");
+  process.exit(1);
+}
